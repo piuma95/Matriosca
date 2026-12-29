@@ -1,0 +1,12 @@
+<div class="card shadow mb-12" style="margin-top:1em;">
+<!-- Card Header - Accordion -->
+<a href="#collapseCardExample" class="d-block card-header py-3" data-toggle="collapse"role="button" aria-expanded="true" aria-controls="collapseCardExample">
+<h5 class="m-0 font-weight-bold text-primary">Sinonimi</h5>
+</a>
+<!-- Card Content - Collapse -->
+<div class="collapse hide" id="collapseCardExample">
+<div class="card-body">
+<p>Acetic acid beryllium salt<span class="font-weight-bold text-primary">.</span>  </p>
+</div>
+</div>
+</div>
