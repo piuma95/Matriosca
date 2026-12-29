@@ -222,6 +222,11 @@ if ($azione == 'scheda')
 	$output .= '</a>';
 	$output .= '<div class="collapse '.$ashow_n[2].'" id="collapse02">';
 	$output .= '<div class="card-body">';
+	if (!empty($_SESSION['flash_nucleo_err']))
+	   {
+		$output .= '<div style="margin: 0 0 15px 0; padding: 12px 15px; border: 2px solid #c82333; background-color: #f8d7da; color: #721c24; font-size: .95em;">'.$_SESSION['flash_nucleo_err'].'</div>';
+		unset($_SESSION['flash_nucleo_err']);
+	   }
 	$output .= '<div style="color: red; text-align: center; margin: 0 0 15px 0; font-size: .9em;">I dati anagrafici presenti in questa scheda sono visibili a tutti i Centri di Ascolto che hanno accesso a Matriosca.<br>E&rsquo; quindi necessario averne la massima cura e aggiornarli solo quando si ha la certezza della correttezza, magari testimoniata da documenti ufficiali.<br>E&rsquo; raccomandata soprattutto la presenza del CODICE FISCALE, unico dato identificativo certo.</div>'; 
 	$output .= '<div style="color: black; text-align: center; font-size: .9em;">Aggiornato da '.trova_diocesi_centro($ult_centro).' il '.ctod($max_datagg).'</div>';
 	foreach ($anucleo as $idanag => $tipofam)
@@ -236,10 +241,14 @@ if ($azione == 'scheda')
 		$lgnasc = '';
 		$col_obs = ''; if ($datafine) { $col_obs = 'blue'; }
 		// verifica codice Fiscale
-		$avviso_cf = '';
+		$avviso_cf = ''; $avviso_cf_txt = '';
 		$cf_ctr = new CodiceFiscale();
 		$cf_ctr ->SetCF($codfisc); 
-		if (!$cf_ctr->GetCodiceValido()) { $avviso_cf = 'background-color: red; color: white;'; }
+		if (!$cf_ctr->GetCodiceValido())
+		   {
+			$avviso_cf = 'background-color: red; color: white;';
+			if (trim((string)$codfisc) !== '') { $avviso_cf_txt = '<div style="color: #c82333; font-size: .78em; font-weight: bold; margin-top: 2px;">'.htmlspecialchars((string)$cf_ctr->GetErrore()).'</div>'; }
+		   }
 		// verifica capofamiglia minorenne
 		$avviso_min = ''; 
 		if (!$dtnasc OR $tipofam == 'T' AND intval(substr($dtnasc,0,4)) >= $minorenne) { $avviso_min = 'background-color: red; color: white;'; }
@@ -263,7 +272,7 @@ if ($azione == 'scheda')
 		$output .= '&nbsp;&nbsp;&nbsp;&nbsp;<input type="radio" name="sesso_'.$idanag_chr.'" value="M" '.$str_m.'>&nbsp;&nbsp;M';
 		$output .= '</td>'; 
 		$output .= '<td style="width: 15%; background-color: #ddd;">Codice Fiscale</td>'; 
-		$output .= '<td style="width: 15%;"><input type="text" name="codfisc_'.$idanag_chr.'" value="'.$codfisc.'" style="width: 100%; '.$avviso_cf.'" maxlength="16"></td>'; 
+		$output .= '<td style="width: 15%;"><input type="text" name="codfisc_'.$idanag_chr.'" class="js-cf-check" value="'.$codfisc.'" style="width: 100%; text-transform: uppercase; '.$avviso_cf.'" maxlength="16">'.$avviso_cf_txt.'</td>'; 
 		$output .= '</tr>'; 
 		$output .= '<tr style="">';
 		$output .= '<td style="background-color: #ddd;">Nata/o in</td>';
@@ -446,7 +455,7 @@ if ($azione == 'scheda')
 		$output .= '<td style="width: 10%; background-color: #ddd;">Nominativo</td>';
 		$output .= '<td style="width: 35%;"><input type="text" name="nominativo" style="width: 100%;" required placeholder="Nuovo componente nucleo"></td>';
 		$output .= '<td style="width: 10%; background-color: #ddd;">Codice Fiscale</td>'; 
-		$output .= '<td style="width: 15%;"><input type="text" name="codfisc" style="width: 100%;" maxlength="16"></td>'; 
+		$output .= '<td style="width: 15%;"><input type="text" name="codfisc" class="js-cf-check" style="width: 100%; text-transform: uppercase;" maxlength="16"></td>'; 
 		$output .= '<td style="width: 15%; background-color: #ddd;">Ruolo familiare</td>';
 		$output .= '<td style="width: 15%;">';
 		$output .= '<select name="tipofam" style="" required>';
@@ -688,20 +697,33 @@ if ($azione == 'salva_nucleo')
 			$nominativo = preg_replace('/YYY/', '', $nominativo); 
 			$nominativo = trim($nominativo); 
 		  //
-		    if (!empty($_POST['codfisc_'.$ind_chr]))
+		    $codfisc_in = strtoupper(trim((string)($_POST['codfisc_'.$ind_chr] ?? '')));
+		    if ($codfisc_in !== '')
 			   {
-			    $codfisc = strtoupper($_POST['codfisc_'.$ind_chr]);
-		        // dati da CF
+			    $codfisc = $codfisc_in;
+		        // dati da CF (controllo bloccante: mai sovrascrivere i dati esistenti con valori vuoti se il CF e' errato)
 			    $cf_ctr = new CodiceFiscale();
 			    $cf_ctr ->SetCF($codfisc); 
-				if ($cf_ctr->GetCodiceValido()) 
-				   { 
-					if ($cf_ctr->GetAANascita() <= date('y')) 
-					   { $anno_nascita_ctr = '20'.$cf_ctr->GetAANascita(); } else { $anno_nascita_ctr = '19'.$cf_ctr->GetAANascita(); }
-					$dtnasc = $anno_nascita_ctr.$cf_ctr->GetMMNascita().$cf_ctr->GetGGNascita();
-					$sesso = $cf_ctr->GetSesso();
-					$ccat = $cf_ctr->GetComuneNascita();
+				if (!$cf_ctr->GetCodiceValido())
+				   {
+					$_SESSION['flash_nucleo_err'] = '<b>Salvataggio bloccato per '.htmlspecialchars($nominativo).':</b> il Codice Fiscale <b>'.htmlspecialchars($codfisc).'</b> non &egrave; valido ('.htmlspecialchars((string)$cf_ctr->GetErrore()).'). Controlla eventuali refusi nel codice comune o nell&rsquo;ultima lettera e riprova.';
+					header('Location:?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2'); exit;
 				   }
+				$cf_esc = mysqli_real_escape_string($conn, $codfisc);
+				// Controllo anti-duplicato CF su altra anagrafica
+				$chk_dup = mysqli_query($conn, 'SELECT t1.IDANAG, t1.NOMINATIVO, t2.IDNUCLEO FROM ca3_anagrafe as t1 LEFT JOIN ca3_nucleo as t2 USING(IDANAG) WHERE UPPER(TRIM(t1.CODFISC)) = "'.$cf_esc.'" AND t1.IDANAG != '.$idanag.' LIMIT 1');
+				if ($chk_dup && mysqli_num_rows($chk_dup) > 0)
+				   {
+					$rd = mysqli_fetch_assoc($chk_dup);
+					$link_dup = (!empty($rd['IDNUCLEO'])) ? ' (<a href="sch_condivisa.php?idnucleo='.intval($rd['IDNUCLEO']).'" target="_blank" style="text-decoration: underline; font-weight: bold;">apri nucleo ['.strzero(intval($rd['IDNUCLEO']),6).']</a>)' : '';
+					$_SESSION['flash_nucleo_err'] = '<b>Salvataggio bloccato (Codice Fiscale duplicato):</b> il Codice Fiscale <b>'.htmlspecialchars($codfisc).'</b> &egrave; gi&agrave; assegnato a <b>'.htmlspecialchars((string)$rd['NOMINATIVO']).'</b>'.$link_dup.'.';
+					header('Location:?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2'); exit;
+				   }
+				if ($cf_ctr->GetAANascita() <= date('y')) 
+				   { $anno_nascita_ctr = '20'.$cf_ctr->GetAANascita(); } else { $anno_nascita_ctr = '19'.$cf_ctr->GetAANascita(); }
+				$dtnasc = $anno_nascita_ctr.$cf_ctr->GetMMNascita().$cf_ctr->GetGGNascita();
+				$sesso = $cf_ctr->GetSesso();
+				$ccat = $cf_ctr->GetComuneNascita();
 			   }
 		    else
 			   {
@@ -775,35 +797,69 @@ if ($azione == 'salva_nucleo_new')
 		$tipofam = $_POST['tipofam'];
 		$notefam = addslashes($_POST['notefam']);
 		$sesso = ''; $dtnasc = ''; $ccat = ''; $idanag = 0; $codfisc = '';
-		if (!empty($_POST['codfisc']))
+		$codfisc_in = strtoupper(trim((string)($_POST['codfisc'] ?? '')));
+		if ($codfisc_in !== '')
 		   {
-			$codfisc = strtoupper($_POST['codfisc']);
 			$cf_ctr = new CodiceFiscale();
-			$cf_ctr ->SetCF($codfisc); 
-			if ($cf_ctr->GetCodiceValido()) 
-			   { 
-				if ($cf_ctr->GetAANascita() <= date('y')) 
-				   { $anno_nascita_ctr = '20'.$cf_ctr->GetAANascita(); } else { $anno_nascita_ctr = '19'.$cf_ctr->GetAANascita(); }
-				$dtnasc = $anno_nascita_ctr.$cf_ctr->GetMMNascita().$cf_ctr->GetGGNascita();
-				$sesso = $cf_ctr->GetSesso();
-				$ccat = $cf_ctr->GetComuneNascita();
-				// verifica presenza in anagrafe
-				$sql = 'SELECT IDANAG FROM ca3_anagrafe WHERE CODFISC like "'.$codfisc.'"';
-				$dati = mysqli_query($conn,$sql);    
-				if (mysqli_num_rows($dati) > 0) { $row = mysqli_fetch_row($dati); $idanag = $row[0]; } 
-				//
+			$cf_ctr ->SetCF($codfisc_in); 
+			if (!$cf_ctr->GetCodiceValido())
+			   {
+				$_SESSION['flash_nucleo_err'] = '<b>Componente NON inserito:</b> il Codice Fiscale <b>'.htmlspecialchars($codfisc_in).'</b> non &egrave; valido ('.htmlspecialchars((string)$cf_ctr->GetErrore()).'). Controlla eventuali refusi nel codice comune o nell&rsquo;ultima lettera e riprova.';
+				header('Location:?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2'); exit;
+			   }
+			$codfisc = $codfisc_in;
+			$cf_esc  = mysqli_real_escape_string($conn, $codfisc);
+			if ($cf_ctr->GetAANascita() <= date('y')) 
+			   { $anno_nascita_ctr = '20'.$cf_ctr->GetAANascita(); } else { $anno_nascita_ctr = '19'.$cf_ctr->GetAANascita(); }
+			$dtnasc = $anno_nascita_ctr.$cf_ctr->GetMMNascita().$cf_ctr->GetGGNascita();
+			$sesso = $cf_ctr->GetSesso();
+			$ccat = $cf_ctr->GetComuneNascita();
+
+			// 1) Controllo se questo CF e' gia presente in QUESTO nucleo (blocca doppioni!)
+			$chk_this = mysqli_query($conn, 'SELECT t1.IDANAG, t1.NOMINATIVO FROM ca3_anagrafe as t1 INNER JOIN ca3_nucleo as t2 USING(IDANAG) WHERE UPPER(TRIM(t1.CODFISC)) = "'.$cf_esc.'" AND t2.IDNUCLEO = '.intval($idnucleo).' LIMIT 1');
+			if ($chk_this && mysqli_num_rows($chk_this) > 0)
+			   {
+				$rt = mysqli_fetch_assoc($chk_this);
+				$_SESSION['flash_nucleo_err'] = '<b>Componente NON inserito (doppione evitato):</b> '.htmlspecialchars((string)$rt['NOMINATIVO']).' (CF <b>'.htmlspecialchars($codfisc).'</b>) &egrave; gi&agrave; presente in questo nucleo familiare.';
+				header('Location:?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2'); exit;
+			   }
+			// 2) Controllo se questo CF e' gia presente in un ALTRO nucleo
+			$chk_other = mysqli_query($conn, 'SELECT t1.IDANAG, t1.NOMINATIVO, t2.IDNUCLEO FROM ca3_anagrafe as t1 INNER JOIN ca3_nucleo as t2 USING(IDANAG) WHERE UPPER(TRIM(t1.CODFISC)) = "'.$cf_esc.'" AND t2.IDNUCLEO != '.intval($idnucleo).' ORDER BY t2.IDNUCLEO DESC LIMIT 1');
+			if ($chk_other && mysqli_num_rows($chk_other) > 0)
+			   {
+				$ro = mysqli_fetch_assoc($chk_other);
+				$idnuc_o = intval($ro['IDNUCLEO']);
+				$_SESSION['flash_nucleo_err'] = '<b>Componente NON inserito (Codice Fiscale gi&agrave; registrato):</b> '.htmlspecialchars((string)$ro['NOMINATIVO']).' (CF <b>'.htmlspecialchars($codfisc).'</b>) risulta gi&agrave; presente nel nucleo <b>['.strzero($idnuc_o,6).']</b> (<a href="sch_condivisa.php?idnucleo='.$idnuc_o.'" target="_blank" style="text-decoration: underline; font-weight: bold;">apri scheda condivisa</a>). Per evitare doppioni verifica prima quella scheda o contatta l&rsquo;Amministratore per unire i nuclei.';
+				header('Location:?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2'); exit;
+			   }
+			// 3) Verifica eventuale anagrafica orfana senza nucleo
+			$sql = 'SELECT IDANAG FROM ca3_anagrafe WHERE UPPER(TRIM(CODFISC)) = "'.$cf_esc.'"';
+			$dati = mysqli_query($conn,$sql);    
+			if ($dati && mysqli_num_rows($dati) > 0) { $row = mysqli_fetch_row($dati); $idanag = intval($row[0]); } 
+		   }
+		else
+		   {
+			// Anche senza CF: blocca doppio inserimento accidentale stesso Nominativo + stesso Ruolo nello stesso nucleo
+			$nom_esc_chk = mysqli_real_escape_string($conn, $nominativo);
+			$tf_esc_chk  = mysqli_real_escape_string($conn, (string)$tipofam);
+			$chk_same = mysqli_query($conn, 'SELECT t1.IDANAG FROM ca3_anagrafe as t1 INNER JOIN ca3_nucleo as t2 USING(IDANAG) WHERE t2.IDNUCLEO = '.intval($idnucleo).' AND UPPER(TRIM(t1.NOMINATIVO)) = "'.$nom_esc_chk.'" AND t2.TIPOFAM = "'.$tf_esc_chk.'" LIMIT 1');
+			if ($chk_same && mysqli_num_rows($chk_same) > 0)
+			   {
+				$_SESSION['flash_nucleo_err'] = '<b>Componente NON inserito (doppione evitato):</b> '.htmlspecialchars($nominativo).' &egrave; gi&agrave; presente in questo nucleo familiare.';
+				header('Location:?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2'); exit;
 			   }
 		   } 
 		// aggiorna anagrafe
+		$nom_esc = mysqli_real_escape_string($conn, $nominativo);
 		if ($idanag == 0)
 		   {
-		    $isql = 'INSERT INTO ca3_anagrafe(NOMINATIVO, SESSO, DTNASC, CCAT, CODFISC, IDOP, DATAAGG) VALUES("'.$nominativo.'", "'.$sesso.'", "'.$dtnasc.'", "'.$ccat.'", "'.$codfisc.'", '.$_SESSION['idop'].', "'.date('Ymd').'")';
+		    $isql = 'INSERT INTO ca3_anagrafe(NOMINATIVO, SESSO, DTNASC, CCAT, CODFISC, IDOP, DATAAGG) VALUES("'.$nom_esc.'", "'.$sesso.'", "'.$dtnasc.'", "'.$ccat.'", "'.$codfisc.'", '.$_SESSION['idop'].', "'.date('Ymd').'")';
 			mysqli_query($conn,$isql);
 			$idanag = mysqli_insert_id($conn);
 		   }
 		else
 		   {
-		    $isql = 'UPDATE ca3_anagrafe SET NOMINATIVO = "'.$nominativo.'", SESSO = "'.$sesso.'", DTNASC = "'.$dtnasc.'", CCAT = "'.$ccat.'", CODFISC = "'.$codfisc.'", IDOP = '.$_SESSION['idop'].', DATAAGG = "'.date('Ymd').'" WHERE IDANAG = '.$idanag;
+		    $isql = 'UPDATE ca3_anagrafe SET NOMINATIVO = "'.$nom_esc.'", SESSO = "'.$sesso.'", DTNASC = "'.$dtnasc.'", CCAT = "'.$ccat.'", CODFISC = "'.$codfisc.'", IDOP = '.$_SESSION['idop'].', DATAAGG = "'.date('Ymd').'" WHERE IDANAG = '.$idanag;
 			mysqli_query($conn,$isql);
 		   }
 		// aggiorna nucleo
@@ -814,7 +870,7 @@ if ($azione == 'salva_nucleo_new')
 	agglog($azione,'anagrafe','idnucleo='.$idnucleo);
 	aggult_new($idnucleo,$_SESSION['idcentroop'],'coll',date('Y'));
 	
-	header('Location:?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2');
+	header('Location:?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2'); exit;
    }
 
 if ($azione == 'salva_titolare')
@@ -1296,6 +1352,7 @@ desktop=window.open(fin_url, "nuova", "toolbar=no, location=no, status=no, menub
 
     <!-- Custom scripts for all pages-->
     <script src="js/sb-admin-2.min.js"></script>
+    <?php echo matriosca_js_validatore_cf(); ?>
 
 </body>
 

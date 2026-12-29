@@ -12,7 +12,9 @@ $amsg['6'] = 'La nuova password non contiene almeno 2 caratteri numerici';
 $amsg['7'] = 'La nuova password viene gi&agrave; utilizzata da un altro operatore';
 
 $intpagina = 'Cambio password di accesso';
-if (isset($_GET['motivo'])) { $intpagina .= ' scaduta o provvisoria'; }
+$motivo = isset($_GET['motivo']) ? htmlspecialchars((string)$_GET['motivo']) : '';
+if ($motivo === 'primo_accesso') { $intpagina = 'Impostazione password personale (primo accesso)'; }
+elseif ($motivo !== '') { $intpagina .= ' provvisoria'; }
 $azione = 'form';
 if (isset($_GET['azione'])) { $azione = htmlspecialchars($_GET['azione']); }
 $risultato = '';
@@ -25,9 +27,9 @@ switch($azione){
 	case 'salva':
 		$risultato = salva(); 
 		if ($risultato == 'ok')
-		   { Header('Location:index.php'); }
+		   { Header('Location:index.php'); exit; }
 		else   
-		   { Header('Location:?risultato='.$risultato); }
+		   { Header('Location:?risultato='.$risultato.($motivo ? '&motivo='.$motivo : '')); exit; }
         break;
 	}
 //****************funzioni con output
@@ -89,7 +91,7 @@ switch($azione){
                             <div class="col-lg-6">
                                 <div class="p-5">
                                     <div class="text-center" style="margin-top: -30px;">
-                                        <h1 class="h4 text-gray-900 mb-4">Rinnovo credenziali accesso</h1>
+                                        <h1 class="h4 text-gray-900 mb-4"><?php echo $intpagina; ?></h1>
                                     </div>
 									<?php echo $contenuto; ?>
 									<!--
@@ -160,11 +162,12 @@ function crea_form()
 	$output .= trova_nomeoperatore($idop);
 	$output .= '</div>'; 
 	$output .= '<div style="margin-bottom: 5px;">Digita la password attuale (o provvisoria) : ';
-	$output .= '<input type="password" name="pwdop1" style="width: 100%;" maxlength="15" required></div>';
+	$output .= '<input type="password" class="js-pwd-field" name="pwdop1" style="width: 100%;" maxlength="15" required></div>';
 	$output .= '<div style="margin-bottom: 5px;">Digita la nuova password : ';
-	$output .= '<input type="password" name="pwdop2" style="width: 100%;" maxlength="15" required><br><font size="1" color="red">( da 8 a 15 caratteri con obbligo di almeno 2 caratteri numerici )</font></div>';
-	$output .= '<div style="margin-bottom: 5px;">Ridigita la nuova password : ';
-	$output .= '<input type="password" name="pwdop3" style="width: 100%;" maxlength="15" required></div>';
+	$output .= '<input type="password" class="js-pwd-field" name="pwdop2" style="width: 100%;" maxlength="15" required><br><font size="1" color="red">( da 8 a 15 caratteri, senza spazi, con obbligo di almeno 2 cifre numeriche )</font></div>';
+	$output .= '<div style="margin-bottom: 8px;">Ridigita la nuova password : ';
+	$output .= '<input type="password" class="js-pwd-field" name="pwdop3" style="width: 100%;" maxlength="15" required></div>';
+	$output .= '<div style="margin-bottom: 10px;"><label style="cursor: pointer;"><input type="checkbox" onclick="var f=document.querySelectorAll(\'.js-pwd-field\'); for(var i=0;i<f.length;i++){f[i].type=this.checked?\'text\':\'password\';}"> Mostra password</label></div>';
 	$output .= '<div style="margin-bottom: 5px;"><input type="submit" value="Procedi all&rsquo;aggiornamento" /></div>';
 	$output .= '</form>';
 	$output .= '</div>';
@@ -174,25 +177,25 @@ function salva()
    {
 	global $conn, $db_main;
 	//******************lettura variabili da form
-    $idop = $_SESSION['idop'];
-	$pwdop1 = $_POST['pwdop1'];
-	$pwdop2 = $_POST['pwdop2'];
-	$pwdop3 = $_POST['pwdop3'];
+    $idop = intval($_SESSION['idop']);
+	$pwdop1 = trim((string)($_POST['pwdop1'] ?? ''));
+	$pwdop2 = trim((string)($_POST['pwdop2'] ?? ''));
+	$pwdop3 = trim((string)($_POST['pwdop3'] ?? ''));
 
     $sql = 'SELECT * FROM '.$db_main.'.accessi WHERE IDOP = '.$idop;
     $dati = mysqli_query($conn, $sql);
     $row=mysqli_fetch_assoc($dati);   
 
 	$risultato = array();
-    if ($pwdop1<>$row['PWD']) 
+    if (md5($pwdop1) !== $row['PWDCR'] && $pwdop1 <> $row['PWD']) 
        { $risultato[] = '1'; } 
 
-    if ($pwdop2==$row['PWD']) 
+    if ($pwdop2 == $row['PWD'] || md5($pwdop2) === $row['PWDCR']) 
        { $risultato[] = '2'; }
 
-    if (!$pwdop2) { $risultato[] = '3'; }
+    if (!$pwdop2 || strstr($pwdop2, ' ')) { $risultato[] = '3'; }
 
-    if (strlen($pwdop2)<8) { $risultato[] = '4'; }   
+    if (strlen($pwdop2)<8 || strlen($pwdop2)>15) { $risultato[] = '4'; }   
 
     if ($pwdop2<>$pwdop3) { $risultato[] = '5'; }
 
@@ -203,7 +206,9 @@ function salva()
     if ($chn<2) 
        { $risultato[] = '6'; }   
    
-    $sql = 'SELECT IDOP FROM '.$db_main.'.accessi WHERE PWD like "'.$pwdop2.'"';
+    $pwdop2_esc = mysqli_real_escape_string($conn, $pwdop2);
+    $pwdcr = md5($pwdop2);
+    $sql = 'SELECT IDOP FROM '.$db_main.'.accessi WHERE (PWD = "'.$pwdop2_esc.'" OR PWDCR = "'.$pwdcr.'") AND IDOP != '.$idop;
     $dati = mysqli_query($conn, $sql);
     if (mysqli_num_rows($dati)>0)
       { $risultato[] = '7'; }  
@@ -211,8 +216,7 @@ function salva()
     if (empty($risultato))
 	   {
         $oggi=date('Ymd');
-		$pwdcr = md5($pwdop2);
-        $isql = 'UPDATE '.$db_main.'.accessi SET PWD="'.$pwdop2.'", PWDCR="'.$pwdcr.'", DATAAGG="'.$oggi.'" WHERE IDOP = '.$idop; 
+        $isql = 'UPDATE '.$db_main.'.accessi SET PWD="'.$pwdop2_esc.'", PWDCR="'.$pwdcr.'", DATAAGG="'.$oggi.'", DATAULTACC="'.$oggi.'" WHERE IDOP = '.$idop; 
         mysqli_query($conn, $isql);
 		$risultato = 'ok';
 	   }	

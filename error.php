@@ -2,17 +2,41 @@
 INCLUDE("include/main.inc.php"); 
 INCLUDE("include/functions.inc.php"); 
 
-$iderr = filter_input (INPUT_GET, 'iderr', FILTER_SANITIZE_NUMBER_INT);
-
-$sql = 'SELECT * FROM '.$db_main.'.ca3_errori WHERE IDERR = '.$iderr;
-$dati = mysqli_query($conn, $sql); 
-$row = mysqli_fetch_assoc($dati);
+$iderr = intval(filter_input(INPUT_GET, 'iderr', FILTER_SANITIZE_NUMBER_INT));
 
 $output = '<div style="border: solid; padding: 20px 10px;">';
-$output .= $row['MSG'];
-$output .= '<ul style="margin: 10px 0 0 -10px;">';
-if ($iderr == 1) { $output .= '<li><a href="'.$row['DEST'].'" style="text-decoration: underline;">Riprova ad accedere</a></li>'; }
-$output .= '<li><a href="pwd_missing.php" style="text-decoration: underline;">Invia mail all&rsquo;amministratore</a></li>';
+if ($iderr === 99)
+   {
+	$output .= '<b style="color: #c82333;">Utenza bloccata per inattivit&agrave; superiore a 6 mesi.</b><br><br>';
+	$output .= 'Per ragioni di sicurezza e tutela dei dati, le utenze non utilizzate per oltre 6 mesi vengono sospese automaticamente.<br>';
+	$output .= 'Lo sblocco pu&ograve; essere effettuato <b>esclusivamente dall&rsquo;Amministratore di sistema</b>.';
+	$output .= '<ul style="margin: 15px 0 0 -10px;">';
+	$output .= '<li><a href="pwd_missing.php" style="text-decoration: underline;">Richiedi lo sblocco all&rsquo;Amministratore</a></li>';
+	$output .= '<li><a href="index.php" style="text-decoration: underline;">Torna alla pagina di accesso</a></li>';
+	$output .= '</ul>';
+   }
+elseif ($iderr === 98)
+   {
+	$output .= '<b style="color: #c82333;">Utenza non attiva o bloccata.</b><br><br>';
+	$output .= 'Il tuo account non risulta attualmente abilitato all&rsquo;accesso. Contatta il Referente del tuo Centro oppure l&rsquo;Amministratore di sistema.';
+	$output .= '<ul style="margin: 15px 0 0 -10px;">';
+	$output .= '<li><a href="pwd_missing.php" style="text-decoration: underline;">Contatta l&rsquo;Amministratore</a></li>';
+	$output .= '<li><a href="index.php" style="text-decoration: underline;">Torna alla pagina di accesso</a></li>';
+	$output .= '</ul>';
+   }
+else
+   {
+	$sql = 'SELECT * FROM '.$db_main.'.ca3_errori WHERE IDERR = '.$iderr;
+	$dati = mysqli_query($conn, $sql);
+	$row = $dati ? mysqli_fetch_assoc($dati) : null;
+	$msg = ($row && !empty($row['MSG'])) ? $row['MSG'] : 'Si &egrave; verificato un errore durante l&rsquo;accesso.';
+	$dest = ($row && !empty($row['DEST'])) ? $row['DEST'] : 'index.php';
+	$output .= $msg;
+	$output .= '<ul style="margin: 10px 0 0 -10px;">';
+	if ($iderr == 1) { $output .= '<li><a href="'.$dest.'" style="text-decoration: underline;">Riprova ad accedere</a></li>'; }
+	$output .= '<li><a href="pwd_missing.php" style="text-decoration: underline;">Recupera password / Contatta l&rsquo;Amministratore</a></li>';
+	$output .= '</ul>';
+   }
 $output .= '</div>';
 
 ?>
@@ -94,8 +118,8 @@ $output .= '</div>';
                         </div>
 						<hr>
 						<div style="text-align: center; font-size: .7em; padding-bottom: 20px;">
-						Responsabile : Antonella Di Fabio <a href="mailto:antonella.difabio@hotmail.it">antonella.difabio@hotmail.it</a>
-						<br>Sviluppo e aiuto tecnico : Massimo Marighella <a href="mailto:massimo.marighella@gmail.com">massimo.marighella@gmail.com</a>
+						Responsabile : Antonella Di Fabio <a href="mailto:a.difabio@diocesi.to.it">a.difabio@diocesi.to.it</a> - <a href="mailto:osservatorio@diocesi.to.it">osservatorio@diocesi.to.it</a>
+						<br>Assistenza tecnica : <a href="mailto:<?php echo MATRIOSCA_ADMIN_EMAIL; ?>"><?php echo MATRIOSCA_ADMIN_EMAIL; ?></a>
 						</div>
                     </div>
                 </div>

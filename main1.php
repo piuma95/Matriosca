@@ -4,13 +4,14 @@ INCLUDE("include/functions.inc.php");
 INCLUDE("include/vettori.inc.php"); 
 
 //$nigol = filter_input (INPUT_POST, 'nigol');
-$nigol = mysqli_real_escape_string($conn, $_POST['nigol']);
+$nigol = mysqli_real_escape_string($conn, trim((string)($_POST['nigol'] ?? '')));
+$dwp_raw = (string)($_POST['dwp'] ?? '');
 
-if ($_POST['dwp'] AND !empty($nigol))
+if ($dwp_raw !== '' AND !empty($nigol))
    {
-	$pwdcr = md5(mysqli_real_escape_string($conn, $_POST['dwp']));
+	$pwdcr = md5($dwp_raw);
 	
-    $interr='SELECT * FROM '.$db_main.'.accessi WHERE LOGIN like "'.$nigol.'" AND PWDCR like "'.$pwdcr.'" AND OPERA like "S"'; 
+    $interr='SELECT * FROM '.$db_main.'.accessi WHERE LOGIN like "'.$nigol.'" AND PWDCR like "'.$pwdcr.'"'; 
     $result = mysqli_query($conn, $interr); 
     if (mysqli_num_rows($result)==0)
        {
@@ -19,13 +20,17 @@ if ($_POST['dwp'] AND !empty($nigol))
     else
        {
         $row=mysqli_fetch_assoc($result);
-		// registra ultimo accesso
-		$isql = 'UPDATE '.$db_main.'.accessi SET DATAULTACC = "'.date('Ymd').'" WHERE IDOP = '.$row['IDOP'];
-		mysqli_query($conn, $isql);
-		
-		// amministratori
+
+		// amministratori (LIVELLO 1): mai bloccati automaticamente per inattivita
 		if ($row['LIVELLO'] == 1)
 		   { 
+			if ($row['OPERA'] != 'S')
+			   {
+				header('Location:error.php?iderr=98'); exit;
+			   }
+			$isql = 'UPDATE '.$db_main.'.accessi SET DATAULTACC = "'.date('Ymd').'" WHERE IDOP = '.intval($row['IDOP']);
+			mysqli_query($conn, $isql);
+
 			session_start();
 			$_SESSION['sid'] = session_id();
 			$_SESSION['idop'] = $row['IDOP'];
@@ -35,22 +40,43 @@ if ($_POST['dwp'] AND !empty($nigol))
 			$_SESSION['admin'] = 'S';
 			header('Location:main2_admin.php'); exit;
 		   }
+
+		// verifica se utenza gia disattivata / bloccata
+		if ($row['OPERA'] != 'S')
+		   {
+			if (matriosca_utente_inattivo_6m($row))
+			   { header('Location:error.php?iderr=99'); exit; }
+			header('Location:error.php?iderr=98'); exit;
+		   }
+
+		// blocco automatico per inattivita superiore a 6 mesi (PRIMA di aggiornare DATAULTACC)
+		if (matriosca_utente_inattivo_6m($row))
+		   {
+			$idop_blk = intval($row['IDOP']);
+			$isql = 'UPDATE '.$db_main.'.accessi SET OPERA = "N" WHERE IDOP = '.$idop_blk;
+			mysqli_query($conn, $isql);
+			$log_sql = 'INSERT INTO '.$db_main.'.ca2_log(IDOP, DATAORA, AZIONE, ARCHIVIO, OGGETTO) VALUES('.$idop_blk.', "'.date('YmdHi').'", "blocco_inatt", "accessi", "inattivo_6m_idop='.$idop_blk.'")';
+			mysqli_query($conn, $log_sql);
+			header('Location:error.php?iderr=99'); exit;
+		   }
+
+		// registra ultimo accesso
+		$isql = 'UPDATE '.$db_main.'.accessi SET DATAULTACC = "'.date('Ymd').'" WHERE IDOP = '.intval($row['IDOP']);
+		mysqli_query($conn, $isql);
 		
-		$datascad = '';
-		if ($row['DATAAGG']) 
-		   { $dataagg = $row['DATAAGG']; $datascad = somma_data("M",$dataagg,3); }
 		$livello = $row['LIVELLO'];
 		$intranet = $row['INTRANET_NEW'];
 
-	    // controllo scadenza
-		if (!$datascad OR $datascad < date('Ymd'))
+	    // cambio password obbligatorio SOLO al primo accesso o dopo reset provvisorio (DATAAGG vuoto)
+		$dataagg = trim((string)$row['DATAAGG']);
+		if ($dataagg === '' || $dataagg === '00000000')
 		   {
 			session_start();
 			$_SESSION['sid'] = session_id();
 			$_SESSION['idop'] = $row['IDOP'];
 			$_SESSION['nomeop'] = $row['NOMINATIVO'];
 			
-			header('Location:chpwd_unif.php?motivo=scaduta'); exit;
+			header('Location:chpwd_unif.php?motivo=primo_accesso'); exit;
 		   }
 
 		// bivio
@@ -93,7 +119,7 @@ if ($_POST['dwp'] AND !empty($nigol))
 			$_SESSION['nomeop'] = $row['NOMINATIVO'];
 			$_SESSION['emailop'] = $row['EMAIL'];
 			
-			header('Location:main2_2.php'); } 
+			header('Location:main2_2.php'); exit; } 
 	       }	
 		   
 		

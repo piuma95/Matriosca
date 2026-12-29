@@ -99,7 +99,7 @@ if ($azione == 'newscheda')
 		$output .= '&nbsp;&nbsp;&nbsp;&nbsp;<input type="radio" name="sesso" value="M" '.$str_m.'>&nbsp;&nbsp;M';
 		$output .= '</td>'; 
 		$output .= '<td style="width: 13%; background-color: #ddd;">Codice Fiscale</td>'; 
-		$output .= '<td style="width: 15%;"><input type="text" name="codfisc" value="'.$codfisc.'" style="width: 100%;" maxlength="16"></td>'; 
+		$output .= '<td style="width: 15%;"><input type="text" name="codfisc" class="js-cf-check" value="'.$codfisc.'" style="width: 100%; text-transform: uppercase;" maxlength="16"></td>'; 
 		$output .= '</tr>'; 
 		$output .= '<tr style="">';
 		$output .= '<td style="background-color: #ddd;">Nata/o in</td>';
@@ -241,104 +241,156 @@ if ($azione == 'newscheda')
 
 if ($azione == 'salva_newscheda')
    { 
+    $blocco_salva = false;
     if (isset($_POST['conferma_newscheda']))
 	   {
 		// INSERIMENTO ANAGRAFICA
-		$nominativo = $_POST['nominativo']; $dtnasc = amg_new($_POST['dtnasc']); $newtit = $_POST['newtit'];
+		$nominativo = (string)($_POST['nominativo'] ?? ''); $dtnasc = amg_new($_POST['dtnasc'] ?? ''); $newtit = $_POST['newtit'] ?? 'N';
 		// controllo nominativo e doppio inserimento nominativo con confronto anche su data nascita
 		$nominativo = strtoupper(str_replace('  ',' ',$nominativo));
 		$nominativo = preg_replace('/[0-9\*()]/', '', $nominativo); 
 		$nominativo = preg_replace('/XXX/', '', $nominativo); 
 		$nominativo = preg_replace('/YYY/', '', $nominativo); 
 		$nominativo = trim($nominativo); 
-		$sql = 'SELECT t2.IDNUCLEO FROM ca3_anagrafe as t1 INNER JOIN ca3_nucleo as t2 USING(IDANAG) WHERE t1.NOMINATIVO like "'.$nominativo.'" AND t1.DTNASC like "'.$dtnasc.'"';
-		$dati = mysqli_query($conn,$sql);
-		if (mysqli_num_rows($dati) > 0 AND $newtit == 'N')
+
+		// 1) Controllo bloccante su CODICE FISCALE (validita formale + anti-duplicato PRIMA di creare un nuovo nucleo)
+		$codfisc_in = strtoupper(trim((string)($_POST['codfisc'] ?? '')));
+		$idanag = 0; $sesso = ''; $ccat = ''; $codfisc = '';
+		if ($codfisc_in !== '')
 		   {
-			$row=mysqli_fetch_row($dati);
-			$idnucleo = $row[0];
-			$sql2 = 'SELECT IDANAG_DETT FROM ca2_anag_dett WHERE IDNUCLEO = '.$idnucleo.' AND IDCENTRO = '.$idcentro;
-			$dati2 = mysqli_query($conn,$sql2);
-			if (mysqli_num_rows($dati2) > 0)
-			   { header('Location:sch_nucleo.php?idnucleo='.$idnucleo.'&idcentro='.$idcentro); exit; }
-			else
-			   { header('Location:sch_condivisa.php?idnucleo='.$idnucleo); exit; }
-		   }
-		//
-		$tipofam = $_POST['tipofam'];
-		$notefam = addslashes($_POST['notefam']);
-		$doc_id = $_POST['doc_id'];
-		$ndoc_id = $_POST['ndoc_id'];
-		if (!empty($_POST['codfisc']))
-		   {
-			$codfisc = strtoupper($_POST['codfisc']);
 			$cf_ctr = new CodiceFiscale();
-			$cf_ctr ->SetCF($codfisc); 
-			if ($cf_ctr->GetCodiceValido()) 
-			   { 
-				if ($cf_ctr->GetAANascita() <= date('y')) 
-				   { $anno_nascita_ctr = '20'.$cf_ctr->GetAANascita(); } else { $anno_nascita_ctr = '19'.$cf_ctr->GetAANascita(); }
-				$dtnasc = $anno_nascita_ctr.$cf_ctr->GetMMNascita().$cf_ctr->GetGGNascita();
-				$sesso = $cf_ctr->GetSesso();
-				$ccat = $cf_ctr->GetComuneNascita();
-				// verifica presenza in anagrafe
-				$sql = 'SELECT IDANAG FROM ca3_anagrafe WHERE CODFISC like "'.$codfisc.'"';
-				$dati = mysqli_query($conn,$sql);    
-				if (mysqli_num_rows($dati) > 0) { $row = mysqli_fetch_row($dati); $idanag = $row[0]; }
-				//
-			   }
-		   }
-		else
-		   {
-			$codfisc = '';
-			$sesso = $_POST['sesso'];
-			$dtnasc = amg_new($_POST['dtnasc']);
-			if (!empty($_POST['comune']))
+			$cf_ctr->SetCF($codfisc_in);
+			if (!$cf_ctr->GetCodiceValido())
 			   {
-				$sql_com = 'SELECT CCAT FROM '.$db_main.'.geo_istat_2025 WHERE COMUNE like "'.$_POST['comune'].'" AND TPGEO like "C"';
-				$dati_com = mysqli_query($conn,$sql_com);    
-				$row_com = mysqli_fetch_row($dati_com);
-				$ccat = $row_com[0];
+				$blocco_salva = true;
+				$intpagina = 'Salvataggio bloccato: Codice Fiscale non valido';
+				$output .= '<div class="card shadow mb-4" style="border: 2px solid #c82333;"><div class="card-body">';
+				$output .= '<h5 style="color: #c82333; font-weight: bold;">Attenzione: il Codice Fiscale inserito non &egrave; valido</h5>';
+				$output .= '<p>Hai inserito: <b>'.htmlspecialchars($codfisc_in).'</b><br>';
+				$output .= 'Motivo rilevato: <b style="color: #c82333;">'.htmlspecialchars((string)$cf_ctr->GetErrore()).'</b></p>';
+				$output .= '<p>La scheda <b>non &egrave; stata creata</b> per evitare errori e doppioni. Controlla eventuali refusi (ad esempio il codice del comune di nascita o l&rsquo;ultima lettera di controllo).</p>';
+				$output .= '<button type="button" class="btn btn-primary" onclick="window.history.back();">Torna indietro e correggi</button>';
+				$output .= '</div></div>';
+			   }
+			else
+			   {
+				$codfisc = $codfisc_in;
+				$cf_esc = mysqli_real_escape_string($conn, $codfisc);
+				// Verifica se esiste gia un nucleo con questo Codice Fiscale
+				if ($newtit == 'N')
+				   {
+					$sql_dup = 'SELECT t1.IDANAG, t1.NOMINATIVO, t2.IDNUCLEO FROM ca3_anagrafe as t1 INNER JOIN ca3_nucleo as t2 USING(IDANAG) WHERE UPPER(TRIM(t1.CODFISC)) = "'.$cf_esc.'" ORDER BY t2.IDNUCLEO DESC LIMIT 1';
+					$dati_dup = mysqli_query($conn, $sql_dup);
+					if ($dati_dup && mysqli_num_rows($dati_dup) > 0)
+					   {
+						$row_dup = mysqli_fetch_assoc($dati_dup);
+						$idnuc_es = intval($row_dup['IDNUCLEO']);
+						$sql_c = 'SELECT IDANAG_DETT FROM ca2_anag_dett WHERE IDNUCLEO = '.$idnuc_es.' AND IDCENTRO = '.intval($idcentro);
+						$dati_c = mysqli_query($conn, $sql_c);
+						$url_es = ($dati_c && mysqli_num_rows($dati_c) > 0)
+						        ? 'sch_nucleo.php?idnucleo='.$idnuc_es.'&idcentro='.intval($idcentro)
+						        : 'sch_condivisa.php?idnucleo='.$idnuc_es;
+						$blocco_salva = true;
+						$intpagina = 'Salvataggio bloccato: Codice Fiscale gi&agrave; registrato';
+						$output .= '<div class="card shadow mb-4" style="border: 2px solid #d39e00; background-color: #fff3cd;"><div class="card-body">';
+						$output .= '<h5 style="color: #856404; font-weight: bold;">Persona gi&agrave; presente in Matriosca (evitato doppione)</h5>';
+						$output .= '<p>Il Codice Fiscale <b>'.htmlspecialchars($codfisc).'</b> &egrave; gi&agrave; associato a <b>'.htmlspecialchars((string)$row_dup['NOMINATIVO']).'</b> nel nucleo <b>['.strzero($idnuc_es,6).']</b>.</p>';
+						$output .= '<p>Per evitare schede duplicate, apri direttamente la scheda esistente (da l&igrave; potrai prendere in carico il nucleo presso il tuo Centro se appartiene a un altro Centro).</p>';
+						$output .= '<a href="'.$url_es.'" class="btn btn-primary">Apri la scheda esistente ['.strzero($idnuc_es,6).']</a> ';
+						$output .= '<button type="button" class="btn btn-secondary" onclick="window.history.back();">Torna indietro</button>';
+						$output .= '</div></div>';
+					   }
+				   }
+				if (!$blocco_salva)
+				   {
+					if ($cf_ctr->GetAANascita() <= date('y')) 
+					   { $anno_nascita_ctr = '20'.$cf_ctr->GetAANascita(); } else { $anno_nascita_ctr = '19'.$cf_ctr->GetAANascita(); }
+					$dtnasc = $anno_nascita_ctr.$cf_ctr->GetMMNascita().$cf_ctr->GetGGNascita();
+					$sesso = $cf_ctr->GetSesso();
+					$ccat = $cf_ctr->GetComuneNascita();
+					// verifica presenza in anagrafe (senza nucleo)
+					$sql = 'SELECT IDANAG FROM ca3_anagrafe WHERE UPPER(TRIM(CODFISC)) = "'.$cf_esc.'"';
+					$dati = mysqli_query($conn,$sql);    
+					if ($dati && mysqli_num_rows($dati) > 0) { $row = mysqli_fetch_row($dati); $idanag = intval($row[0]); }
+				   }
 			   }
 		   }
-		// aggiorna anagrafe
-		if ($idanag == 0)
+
+		if (!$blocco_salva)
 		   {
-		    $isql = 'INSERT INTO ca3_anagrafe(NOMINATIVO, SESSO, DTNASC, CCAT, CODFISC, IDOP, DOC_ID, NDOC_ID, DATAAGG) VALUES("'.$nominativo.'", "'.$sesso.'", "'.$dtnasc.'", "'.$ccat.'", "'.$codfisc.'", '.$_SESSION['idop'].', "'.$doc_id.'", "'.$ndoc_id.'", "'.date('Ymd').'")';
+			$nom_esc = mysqli_real_escape_string($conn, $nominativo);
+			$sql = 'SELECT t2.IDNUCLEO FROM ca3_anagrafe as t1 INNER JOIN ca3_nucleo as t2 USING(IDANAG) WHERE t1.NOMINATIVO like "'.$nom_esc.'" AND t1.DTNASC like "'.$dtnasc.'"';
+			$dati = mysqli_query($conn,$sql);
+			if ($dati && mysqli_num_rows($dati) > 0 AND $newtit == 'N')
+			   {
+				$row=mysqli_fetch_row($dati);
+				$idnucleo = $row[0];
+				$sql2 = 'SELECT IDANAG_DETT FROM ca2_anag_dett WHERE IDNUCLEO = '.$idnucleo.' AND IDCENTRO = '.$idcentro;
+				$dati2 = mysqli_query($conn,$sql2);
+				if (mysqli_num_rows($dati2) > 0)
+				   { header('Location:sch_nucleo.php?idnucleo='.$idnucleo.'&idcentro='.$idcentro); exit; }
+				else
+				   { header('Location:sch_condivisa.php?idnucleo='.$idnucleo); exit; }
+			   }
+
+			$tipofam = $_POST['tipofam'] ?? 'T';
+			$notefam = addslashes((string)($_POST['notefam'] ?? ''));
+			$doc_id = $_POST['doc_id'] ?? '';
+			$ndoc_id = $_POST['ndoc_id'] ?? '';
+			if ($codfisc === '')
+			   {
+				$sesso = $_POST['sesso'] ?? '';
+				$dtnasc = amg_new($_POST['dtnasc'] ?? '');
+				$ccat = $_POST['ccat'] ?? '';
+				if (!empty($_POST['comune']))
+				   {
+					$com_esc = mysqli_real_escape_string($conn, trim((string)$_POST['comune']));
+					$sql_com = 'SELECT CCAT FROM '.$db_main.'.geo_istat_2025 WHERE COMUNE like "'.$com_esc.'" AND TPGEO like "C"';
+					$dati_com = mysqli_query($conn,$sql_com);    
+					if ($dati_com && mysqli_num_rows($dati_com) > 0) { $row_com = mysqli_fetch_row($dati_com); $ccat = $row_com[0]; }
+				   }
+			   }
+			// aggiorna anagrafe
+			if ($idanag == 0)
+			   {
+			    $isql = 'INSERT INTO ca3_anagrafe(NOMINATIVO, SESSO, DTNASC, CCAT, CODFISC, IDOP, DOC_ID, NDOC_ID, DATAAGG) VALUES("'.$nom_esc.'", "'.$sesso.'", "'.$dtnasc.'", "'.$ccat.'", "'.$codfisc.'", '.$_SESSION['idop'].', "'.$doc_id.'", "'.$ndoc_id.'", "'.date('Ymd').'")';
+				mysqli_query($conn,$isql);
+				$idanag = mysqli_insert_id($conn);
+			   }
+			else
+			   {
+			    $isql = 'UPDATE ca3_anagrafe SET NOMINATIVO = "'.$nom_esc.'", SESSO = "'.$sesso.'", DTNASC = "'.$dtnasc.'", CCAT = "'.$ccat.'", CODFISC = "'.$codfisc.'", IDOP = '.$_SESSION['idop'].', DOC_ID = "'.$doc_id.'", NDOC_ID = "'.$ndoc_id.'", DATAAGG = "'.date('Ymd').'" WHERE IDANAG = '.$idanag;
+				mysqli_query($conn,$isql);
+			   }
+			// ultimo idnucleo
+			$sql_last = 'SELECT max(IDNUCLEO) FROM ca3_nucleo';
+			$dati_last = mysqli_query($conn,$sql_last);
+			$row_last = mysqli_fetch_row($dati_last);
+			$idnucleo = $row_last[0] + 1;
+			// aggiorna nucleo
+			$isql = 'INSERT INTO ca3_nucleo(IDANAG, IDNUCLEO, NOTEFAM, TIPOFAM, IDCENTRO, DATAAGG) VALUES('.$idanag.', '.$idnucleo.', "'.$notefam.'", "'.$tipofam.'", '.$_SESSION['idcentroop'].', "'.date('Ymd').'")';
 			mysqli_query($conn,$isql);
-			$idanag = mysqli_insert_id($conn);
-		   }
-		else
-		   {
-		    $isql = 'UPDATE ca3_anagrafe SET NOMINATIVO = "'.$nominativo.'", SESSO = "'.$sesso.'", DTNASC = "'.$dtnasc.'", CCAT = "'.$ccat.'", CODFISC = "'.$codfisc.'", IDOP = '.$_SESSION['idop'].', DOC_ID = "'.$doc_id.'", NDOC_ID = "'.$ndoc_id.'", DATAAGG = "'.date('Ymd').'" WHERE IDANAG = '.$idanag;
+			
+			// INSERIMENTO PRESA IN carico
+			$in_carico = amg_new($_POST['in_carico'] ?? '');
+			$consenso = 'N'; if (isset($_POST['consenso'])) { $consenso = 'S'; }
+			$flag = 'N'; if (isset($_POST['flag'])) { $flag = 'S'; }
+			$enteinv = $_POST['enteinv'] ?? ''; $numpra = $_POST['numpra'] ?? ''; $numfead = $_POST['numfead'] ?? ''; 
+			$el_probl = '';
+			foreach ($aproblematiche as $key => $val) { if (isset($_POST['probl_'.$key])) { $el_probl .= $key.','; } }
+			$incipit = addslashes((string)($_POST['incipit'] ?? ''));
+			$incipit_servizi = addslashes((string)($_POST['incipit_servizi'] ?? ''));
+			
+			$isql = 'INSERT INTO ca2_anag_dett(IDNUCLEO, IDCENTRO, IN_CARICO, INCIPIT, INCIPIT_SERVIZI, FLAG, NUMPRA, NUMFEAD, EL_PROBL, ENTEINV, CONSENSO) VALUES('.$idnucleo.', '.$idcentro.', "'.$in_carico.'", "'.$incipit.'", "'.$incipit_servizi.'", "'.$flag.'", "'.$numpra.'", "'.$numfead.'", "'.$el_probl.'", "'.$enteinv.'", "'.$consenso.'")';
 			mysqli_query($conn,$isql);
 		   }
-		// ultimo idnucleo
-		$sql_last = 'SELECT max(IDNUCLEO) FROM ca3_nucleo';
-		$dati_last = mysqli_query($conn,$sql_last);
-		$row_last = mysqli_fetch_row($dati_last);
-		$idnucleo = $row_last[0] + 1;
-		// aggiorna nucleo
-		$isql = 'INSERT INTO ca3_nucleo(IDANAG, IDNUCLEO, NOTEFAM, TIPOFAM, IDCENTRO, DATAAGG) VALUES('.$idanag.', '.$idnucleo.', "'.$notefam.'", "'.$tipofam.'", '.$_SESSION['idcentroop'].', "'.date('Ymd').'")';
-		mysqli_query($conn,$isql);
-		
-		// INSERIMENTO PRESA IN carico
-		$in_carico = amg_new($_POST['in_carico']);
-		$consenso = 'N'; if (isset($_POST['consenso'])) { $consenso = 'S'; }
-		$flag = 'N'; if (isset($_POST['flag'])) { $flag = 'S'; }
-		$enteinv = $_POST['enteinv']; $numpra = $_POST['numpra']; $numfead = $_POST['numfead']; 
-		$el_probl = '';
-		foreach ($aproblematiche as $key => $val) { if (isset($_POST['probl_'.$key])) { $el_probl .= $key.','; } }
-		$incipit = addslashes($_POST['incipit']);
-		$incipit_servizi = addslashes($_POST['incipit_servizi']);
-		
-		$isql = 'INSERT INTO ca2_anag_dett(IDNUCLEO, IDCENTRO, IN_CARICO, INCIPIT, INCIPIT_SERVIZI, FLAG, NUMPRA, NUMFEAD, EL_PROBL, ENTEINV, CONSENSO) VALUES('.$idnucleo.', '.$idcentro.', "'.$in_carico.'", "'.$incipit.'", "'.$incipit_servizi.'", "'.$flag.'", "'.$numpra.'", "'.$numfead.'", "'.$el_probl.'", "'.$enteinv.'", "'.$consenso.'")';
-		mysqli_query($conn,$isql);
-		
 	   }	
 	   
-	//agglog($azione,'ascolti','idnucleo='.$idnucleo);
-	header('Location:sch_nucleo.php?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2');
+	if (!$blocco_salva)
+	   {
+		//agglog($azione,'ascolti','idnucleo='.$idnucleo);
+		header('Location:sch_nucleo.php?idnucleo='.$idnucleo.'&idcentro='.$_SESSION['idcentroop'].'&nshow_n=2'); exit;
+	   }
    }
 
 if ($azione == 'newcarico')
@@ -647,6 +699,7 @@ $().ready(function() {
 
     <!-- Custom scripts for all pages-->
     <script src="js/sb-admin-2.min.js"></script>
+    <?php echo matriosca_js_validatore_cf(); ?>
 
 </body>
 

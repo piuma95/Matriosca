@@ -152,11 +152,18 @@ if ($azione == 'elenco')
 			$appartenenza2 .= '<font color="red">'.$alivello[$row2[1]].'</font><br>'; 
 		   }
 		  $attivita = '';
+		  $inatt_6m = matriosca_utente_inattivo_6m($row);
 		  if ($row['ASCOLTA'] == 'S') { $attivita .= '<br>Effettua colloqui'; }
 		  if ($row['OPERA'] == 'S') 
 		     { 
 			  $attivita .= '<br>'.$alivello[$row['LIVELLO']]; 
 			  $attivita .= '<br>LOGIN : '.$row['LOGIN']; 
+			  if ($inatt_6m) { $attivita .= '<br><span style="background-color: #c82333; color: #fff; padding: 2px 5px; font-weight: bold;">INATTIVO &gt; 6 MESI (VERR&Agrave; BLOCCATO)</span>'; }
+			  elseif (trim((string)$row['DATAAGG']) === '') { $attivita .= '<br><span style="color: #b85c00; font-weight: bold;">In attesa cambio pwd (1&deg; accesso)</span>'; }
+			 }
+		  elseif ($row['LIVELLO'] != 1 && (!empty($row['DATAULTACC']) || $inatt_6m))
+		     {
+			  $attivita .= '<br><span style="background-color: #c82333; color: #fff; padding: 2px 5px; font-weight: bold;">UTENZA BLOCCATA / NON ATTIVA</span>';
 			 }
 			 
 		  $output .= '<tr bgcolor="#ffffff" style="border-bottom: solid thin;">';
@@ -314,6 +321,15 @@ if ($azione == 'form')
 	  $output .= '<input type="radio" name="opera" value="'.$key.'" '.$str.'> '.$val;
 	  $output .= '&nbsp;&nbsp;';
 	 }
+	$inattivo_6m = matriosca_utente_inattivo_6m($row);
+	if ($row['LIVELLO'] != 1 && ($row['OPERA'] != 'S' || $inattivo_6m))
+	   {
+		$output .= '<div style="margin-top: 10px; padding: 10px; border: 2px solid #c82333; background-color: #fff3cd;">';
+		$output .= '<b style="color: #c82333;">Stato blocco / inattivit&agrave; (6 mesi):</b> ';
+		$output .= ($inattivo_6m ? 'Ultimo accesso oltre 6 mesi fa ('.ctod(matriosca_data_rif_attivita($row)).'). ' : 'Utenza attualmente disattivata (OPERA = N). ');
+		$output .= '<br><label style="margin-top: 6px; cursor: pointer; font-weight: bold;"><input type="checkbox" name="sblocca_inattivo" value="S"> Sblocca utenza (riattiva accesso e azzera contatore inattivit&agrave; 6 mesi)</label>';
+		$output .= '</div>';
+	   }
 	$output .= '<br><br>';
 	$output .= '<label for="livello">Livello di accesso</label> : ';
 	$output .= '<select name="livello">';
@@ -362,7 +378,7 @@ if ($azione == 'form')
 		$output .= '<input type="password" name="pwd" size="25" maxlength="15" value="'.$row['PWD'].'">';
 		$output .= '<div style="color: red; font-size: 10px; font-style: italic;">';
 		if (isset($_REQUEST['error'])) { $output .= 'ATTENZIONE! Password non accettata<br>'; }
-		$output .= 'Lunghezza da 8 a 15 caratteri - no spazi - solo lettere minuscole - almeno due cifre numeriche';
+		$output .= 'Lunghezza da 8 a 15 caratteri - no spazi - almeno due cifre numeriche (maiuscole e minuscole consentite)';
 		$output .= '</div>';
 	$output .= '<br>';   
 	$output .= '<font color="red">Ripristina password provvisoria : </font>';
@@ -489,7 +505,7 @@ if ($azione == 'formins')
 	$output .= '<input type="text" name="pwd" size="25" maxlength="15">';
 	$output .= '<div style="color: red; font-size: 10px; font-style: italic;">';
 	if (isset($_REQUEST['error'])) { $output .= 'ATTENZIONE! Password non accettata<br>'; }
-	$output .= 'Lunghezza da 8 a 15 caratteri - no spazi - solo lettere minuscole - almeno due cifre numeriche';
+	$output .= 'Lunghezza da 8 a 15 caratteri - no spazi - almeno due cifre numeriche (maiuscole e minuscole consentite; al 1&deg; accesso dovr&agrave; essere personalizzata)';
 	$output .= '</div>';
 	$output .= '<br><hr>';
 	$output .= '<input type="submit" name="pulsante" value="Salva i dati" />';
@@ -505,18 +521,25 @@ if ($azione == 'salva')
 		header('Location:?azione=formins&iddiocesi='.$_POST['iddiocesi'].'&idcentro='.$_POST['idcentro']); 
 		exit(); 
 	   }
-	$nominativo = strtoupper($_POST['nominativo']);
-	$tel = $_POST['tel'];
-	$email = $_POST['email'];
-	$ascolta = $_POST['ascolta']; $nome = $_POST['nome'];
+	$nominativo = mysqli_real_escape_string($conn, strtoupper(trim((string)($_POST['nominativo'] ?? ''))));
+	$tel = mysqli_real_escape_string($conn, trim((string)($_POST['tel'] ?? '')));
+	$email = mysqli_real_escape_string($conn, trim((string)($_POST['email'] ?? '')));
+	$ascolta = $_POST['ascolta'] ?? 'N'; $nome = mysqli_real_escape_string($conn, trim((string)($_POST['nome'] ?? '')));
 	if ($ascolta == 'S' AND !$nome) { $nome = $nominativo; }
 	if ($ascolta == 'N' OR !$ascolta) { $ascolta = 'N'; $nome = ''; }
-	$opera = $_POST['opera'];
-	if ($opera == 'S') { $livello = $_POST['livello']; $login = $_POST['login']; }
-	if ($opera == 'N') { $livello = '0'; $login = ''; }
-	$iddiocesi = $_POST['iddiocesi'];
-	$idcentro = $_POST['idcentro'];
-	if ($_POST['ripristina'] == 'S') { $dataagg = ''; } else { $dataagg = date('Ymd'); }
+	$opera = $_POST['opera'] ?? 'N';
+	$sblocca_inattivo = (isset($_POST['sblocca_inattivo']) && $_POST['sblocca_inattivo'] == 'S' && intval($_SESSION['livop']) === 1);
+	if ($sblocca_inattivo) { $opera = 'S'; }
+	$livello = '0'; $login = '';
+	if ($opera == 'S')
+	   {
+		$livello = intval($_POST['livello'] ?? 4);
+		$login = mysqli_real_escape_string($conn, trim((string)($_POST['login'] ?? '')));
+	   }
+	$iddiocesi = intval($_POST['iddiocesi'] ?? 0);
+	$idcentro = intval($_POST['idcentro'] ?? 0);
+	$ripristina = $_POST['ripristina'] ?? 'N';
+	$oggi = date('Ymd');
 	$servizi = '';
 	foreach ($_POST as $key => $val)
 	 {
@@ -525,11 +548,30 @@ if ($azione == 'salva')
 		  $servizi .= substr($key,2,3).',';
 		 }
 	 }
-	if ($_POST['idopvar'] > 0)
+	$idopvar_post = intval($_POST['idopvar'] ?? 0);
+	if ($idopvar_post > 0)
 	   { 
-		$idopvar = $_POST['idopvar'];
-		
-		$isql = 'UPDATE '.$db_main.'.accessi SET NOMINATIVO = "'.$nominativo.'", SERVIZI = "'.$servizi.'", LOGIN = "'.$login.'", TEL = "'.$tel.'", EMAIL = "'.$email.'", NOME = "'.$nome.'", LIVELLO = "'.$livello.'", OPERA = "'.$opera.'", ASCOLTA = "'.$ascolta.'", DATAAGG = "'.$dataagg.'" WHERE IDOP = '.$idopvar;
+		$idopvar = $idopvar_post;
+		$old_res = mysqli_query($conn, 'SELECT * FROM '.$db_main.'.accessi WHERE IDOP = '.$idopvar);
+		$old_row = $old_res ? mysqli_fetch_assoc($old_res) : array();
+
+		// Se ripristina='S', azzera DATAAGG per forzare il cambio pwd al prossimo accesso; altrimenti conserva DATAAGG esistente
+		$dataagg_val = ($ripristina == 'S') ? '' : (string)($old_row['DATAAGG'] ?? '');
+
+		// Se l'Amministratore riattiva/sblocca un utente bloccato o inattivo > 6 mesi, aggiorna DATAULTACC ad oggi
+		$was_blocked = (($old_row['OPERA'] ?? '') != 'S') || matriosca_utente_inattivo_6m($old_row);
+		$sql_ultacc = '';
+		if ($opera == 'S' && ($sblocca_inattivo || $was_blocked))
+		   {
+			$sql_ultacc = ', DATAULTACC = "'.$oggi.'"';
+			agglog('sblocco_inatt', 'operatori', 'sbloccato_idop='.$idopvar);
+		   }
+		if ($opera == 'S' && $login === '')
+		   {
+			$login = mysqli_real_escape_string($conn, matriosca_genera_login_univoco($conn, $db_main, (string)($_POST['nominativo'] ?? ''), $idopvar));
+		   }
+
+		$isql = 'UPDATE '.$db_main.'.accessi SET NOMINATIVO = "'.$nominativo.'", SERVIZI = "'.$servizi.'", LOGIN = "'.$login.'", TEL = "'.$tel.'", EMAIL = "'.$email.'", NOME = "'.$nome.'", LIVELLO = "'.$livello.'", OPERA = "'.$opera.'", ASCOLTA = "'.$ascolta.'", DATAAGG = "'.$dataagg_val.'"'.$sql_ultacc.' WHERE IDOP = '.$idopvar;
 		mysqli_query($conn,$isql); 
 	   }
 	else	    
@@ -537,19 +579,11 @@ if ($azione == 'salva')
 		$login = '';
 		if ($opera == 'S')
 		   {
-			$login = strtolower($_POST['nominativo']);
-			$login = str_replace("'","",$login);
-			$login = str_replace("à","a",$login);
-			$login = str_replace("è","e",$login);
-			$login = str_replace("é","e",$login);
-			$login = str_replace("ì","i",$login);
-			$login = str_replace("ò","o",$login);
-			$login = str_replace("ù","u",$login);
-			$spazio = strpos($login," ",4);
-			$login = substr($login,0,$spazio);
+			$login = mysqli_real_escape_string($conn, matriosca_genera_login_univoco($conn, $db_main, (string)($_POST['nominativo'] ?? '')));
 		   }	
 		
-		$isql = 'INSERT INTO '.$db_main.'.accessi(NOMINATIVO, IDCENTRO, IDDIOCESI, SERVIZI, LOGIN, LIVELLO, NOME, TEL, EMAIL, ASCOLTA, OPERA, DATAINS) VALUES("'.$nominativo.'", '.$idcentro.', '.$iddiocesi.', "'.$servizi.'","'.$login.'", "'.$livello.'", "'.$nome.'", "'.$tel.'", "'.$email.'", "'.$ascolta.'", "'.$opera.'", "'.$dataagg.'")'; 
+		// Nuovo utente: DATAINS = oggi, DATAULTACC = oggi (non inattivo), DATAAGG = "" (cambio password obbligatorio al 1° accesso)
+		$isql = 'INSERT INTO '.$db_main.'.accessi(NOMINATIVO, IDCENTRO, IDDIOCESI, SERVIZI, LOGIN, LIVELLO, NOME, TEL, EMAIL, ASCOLTA, OPERA, DATAINS, DATAULTACC, DATAAGG) VALUES("'.$nominativo.'", '.$idcentro.', '.$iddiocesi.', "'.$servizi.'","'.$login.'", "'.$livello.'", "'.$nome.'", "'.$tel.'", "'.$email.'", "'.$ascolta.'", "'.$opera.'", "'.$oggi.'", "'.$oggi.'", "")'; 
 		mysqli_query($conn,$isql);
 		$idopvar = mysqli_insert_id($conn);
 	   }
@@ -562,8 +596,8 @@ if ($azione == 'salva')
 	 {
 	  if (substr($key,0,9) == 'idcentro_' AND $val)
 		 {
-		  $idcentro_alt = $val;
-		  $livello_alt = $_POST['livello_'.substr($key,9,2)];
+		  $idcentro_alt = intval($val);
+		  $livello_alt = intval($_POST['livello_'.substr($key,9,2)] ?? 4);
 		  $isql = 'INSERT INTO '.$db_main.'.alt_accessi_rospo(IDOP, IDCENTRO, IDDIOCESI, LIVELLO) VALUES('.$idopvar.', '.$idcentro_alt.', '.$iddiocesi.', '.$livello_alt.')';
 		  mysqli_query($conn,$isql);
 		  $k++;
@@ -572,18 +606,20 @@ if ($azione == 'salva')
 	   
 	if ($opera == 'S')
 	   {
-		$pwd = $_POST['pwd'];   
+		$pwd = trim((string)($_POST['pwd'] ?? ''));   
 		if (okpwd($pwd))
 		   { 
-			$pwdcr = md5(strtolower($pwd));
-			$isql = 'UPDATE '.$db_main.'.accessi SET PWD = "'.$pwd.'", PWDCR = "'.$pwdcr.'" WHERE IDOP = '.$idopvar;
+			// FIX BUG: case-sensitive md5($pwd) coerente con main1.php e chpwd_unif.php (rimosso strtolower)
+			$pwd_esc = mysqli_real_escape_string($conn, $pwd);
+			$pwdcr = md5($pwd);
+			$isql = 'UPDATE '.$db_main.'.accessi SET PWD = "'.$pwd_esc.'", PWDCR = "'.$pwdcr.'" WHERE IDOP = '.$idopvar;
 			mysqli_query($conn,$isql); 
 		   }
 		else { header('Location:?azione=form&error=S&idopvar='.$idopvar); exit(); }
 	   }	
 	   
-	agglog($azione.$tipo,'operatori','idcentro='.$_SESSION['idcentroop']);
-	header('Location:?azione=elenco&txtric='.$nominativo);   
+	agglog($azione.($tipo ?? ''),'operatori','idcentro='.intval($_SESSION['idcentroop'] ?? 0));
+	header('Location:?azione=elenco&txtric='.urlencode((string)($_POST['nominativo'] ?? ''))); exit();
    }
 
 ?>

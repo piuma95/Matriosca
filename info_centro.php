@@ -174,6 +174,16 @@ if ($azione == 'form')
 	   } 
     // elenco operatori
 	$output2 .= '<a name="operatori"></a>';
+	if (!empty($_SESSION['flash_pwd_box']))
+	   {
+		$output2 .= '<div style="margin: 15px 0; padding: 14px; border: 2px solid #155724; background-color: #d4edda; color: #155724; font-size: .95em;">'.$_SESSION['flash_pwd_box'].'</div>';
+		unset($_SESSION['flash_pwd_box']);
+	   }
+	if (!empty($_SESSION['flash_info_err']))
+	   {
+		$output2 .= '<div style="margin: 15px 0; padding: 14px; border: 2px solid #c82333; background-color: #f8d7da; color: #721c24; font-size: .95em;">'.$_SESSION['flash_info_err'].'</div>';
+		unset($_SESSION['flash_info_err']);
+	   }
 	$output2 .= '<table style="width: 100%; border: solid; margin-top: 20px;" cellpadding="6">';
 	$output2 .= '<tr>';
 	$output2 .= '<td style="border: solid 1px;" width="5%"></td>';
@@ -186,11 +196,29 @@ if ($azione == 'form')
 	while ($row = mysqli_fetch_assoc($dati))
 	 {
 		  $attivita = '';
+		  $inattivo_6m = matriosca_utente_inattivo_6m($row);
+		  $bloccato_inatt = ($row['LIVELLO'] != 1 && ($inattivo_6m || ($row['OPERA'] == 'N' && !empty($row['DATAULTACC']))));
 		  if ($row['ASCOLTA'] == 'S') { $attivita .= '<div>Effettua colloqui</div>'; }
 		  if ($row['OPERA'] == 'S') 
 		     { 
-			  $attivita .= '<div>'.$alivello[$row['LIVELLO']].' - UTENTE : '.$row['LOGIN']; 
-			  $attivita .= '</div>';
+			  $attivita .= '<div>'.$alivello[$row['LIVELLO']].' - UTENTE : <b>'.$row['LOGIN'].'</b></div>';
+			  if ($inattivo_6m)
+			     {
+				  $attivita .= '<div style="color: #c82333; font-weight: bold; font-size: .85em;">Bloccato per inattivit&agrave; (&gt;6 mesi) &mdash; sblocco solo da Amministratore</div>';
+				 }
+			  else
+			     {
+				  if (trim((string)$row['DATAAGG']) === '')
+				     { $attivita .= '<div style="color: #b85c00; font-size: .85em;">In attesa cambio password (1&deg; accesso)</div>'; }
+				  if (intval($_SESSION['livop']) === 3 && intval($row['LIVELLO']) >= 4)
+				     {
+					  $attivita .= '<div style="margin-top: 6px;"><a onclick="return confirm(\'Generare una nuova password provvisoria per questo operatore? Al primo accesso dovr&agrave; personalizzarla.\')" href="?azione=reset_pwd_op&idopvar='.$row['IDOP'].'" style="display: inline-block; padding: 3px 8px; background-color: #f0ad4e; color: #000; border: 1px solid #c6861e; border-radius: 3px; font-size: .85em; text-decoration: none; font-weight: bold;">Genera pwd provvisoria</a></div>';
+					 }
+				 }
+			 }
+		  elseif ($bloccato_inatt)
+		     {
+			  $attivita .= '<div style="color: #c82333; font-weight: bold; font-size: .85em;">Utenza bloccata (inattivit&agrave; / sospesa) &mdash; sblocco riservato all&rsquo;Amministratore</div>';
 			 }
 		  if (empty($attivita)) { $attivita .= '<span style="color: red;">Operatore non pi&ugrave; attivo</span>'; }
 		  $output2 .= '<tr>';
@@ -220,14 +248,21 @@ if ($azione == 'form')
 if ($azione == 'formop')
    {
 	$intpagina .= '<div style="font-size: .8em;">Aggiornamento operatore</div>';
-	$output .= '<form id="info" name="info" action="?azione=salvaop" method="post">';
-	$idopvar = filter_input (INPUT_GET, 'idopvar', FILTER_SANITIZE_NUMBER_INT);
-	$sql = 'SELECT * FROM '.$db_main.'.accessi WHERE IDOP = '.$idopvar;
+	$idopvar = intval(filter_input(INPUT_GET, 'idopvar', FILTER_SANITIZE_NUMBER_INT));
+	$sql = 'SELECT * FROM '.$db_main.'.accessi WHERE IDOP = '.$idopvar.' AND IDCENTRO = '.intval($_SESSION['idcentroop']);
 	$dati = mysqli_query($conn,$sql);
-	$row = mysqli_fetch_assoc($dati);
+	$row = $dati ? mysqli_fetch_assoc($dati) : null;
+	if (!$row)
+	   {
+		$_SESSION['flash_info_err'] = 'Operatore non trovato o non appartenente al tuo Centro.';
+		header('Location:?#operatori'); exit;
+	   }
+	$output .= '<form id="info" name="info" action="?azione=salvaop" method="post">';
 	$iddiocesi = $row['IDDIOCESI'];
 	$idcentro = $row['IDCENTRO'];
 	$livello = $row['LIVELLO'];
+	$inattivo_6m = matriosca_utente_inattivo_6m($row);
+	$bloccato_inatt = ($row['LIVELLO'] != 1 && ($inattivo_6m || ($row['OPERA'] == 'N' && !empty($row['DATAULTACC']))));
 	$sql2 = 'SELECT * FROM ca2_centri WHERE IDCENTRO = '.$idcentro;
 	$dati2 = mysqli_query($conn,$sql2);
 	$row2 = mysqli_fetch_assoc($dati2);
@@ -271,12 +306,20 @@ if ($azione == 'formop')
 	$output .= '</tr>';
 	$output .= '<tr><td style="">Accesso a Matriosca</td>';
 	$output .= '<td style="">';
-	foreach ($asino as $key => $val)
-	 {
-	  $str = ''; if ($key == $row['OPERA']) { $str = 'checked'; }
-	  $output .= '<input type="radio" name="opera" value="'.$key.'" '.$str.'> '.$val;
-	  $output .= '&nbsp;&nbsp;&nbsp;&nbsp;';
-	 }
+	if ($bloccato_inatt && intval($_SESSION['livop']) !== 1)
+	   {
+		$output .= '<span style="color: #c82333; font-weight: bold;">Utenza bloccata per inattivit&agrave; (&gt;6 mesi) o sospesa: solo l&rsquo;Amministratore pu&ograve; riattivarla.</span>';
+		$output .= '<input type="hidden" name="opera" value="N">';
+	   }
+	else
+	   {
+		foreach ($asino as $key => $val)
+		 {
+		  $str = ''; if ($key == $row['OPERA']) { $str = 'checked'; }
+		  $output .= '<input type="radio" name="opera" value="'.$key.'" '.$str.'> '.$val;
+		  $output .= '&nbsp;&nbsp;&nbsp;&nbsp;';
+		 }
+	   }
 	$output .= '</td></tr>'; 
 	$output .= '<tr><td style="">Livello di accesso</td>';
 	$output .= '<td style="">';
@@ -285,7 +328,8 @@ if ($azione == 'formop')
 		$min_liv = $_SESSION['livop']+1;
 		if ($idcentro > 0 AND $min_liv < 3) { $min_liv = 3; }
 		if ($iddiocesi == 0)  { $min_liv = 5; }
-		for ($i=$min_liv;$i<=5;$i++ )
+		$al = array();
+		for ($i=$min_liv;$i<=6;$i++ )
 		 { 
 		  if ($idcentro > 0) { $al[] = $i; } else { if ($i<3 OR $i>4) { $al[] = $i; } }
 		 }
@@ -307,6 +351,11 @@ if ($azione == 'formop')
 	$output .= '<td style="">';
 	$output .= '<input type="text" name="login" style="width: 50%;" value="'.$row['LOGIN'].'">';
 	$output .= '</td></tr>'; 
+	if (intval($_SESSION['livop']) === 3 && $row['OPERA'] == 'S' && !$bloccato_inatt && intval($livello) >= 4)
+	   {
+		$output .= '<tr><td style="">Password provvisoria</td>';
+		$output .= '<td style=""><a onclick="return confirm(\'Generare una nuova password provvisoria per questo operatore? Al primo accesso dovr&agrave; personalizzarla.\')" href="?azione=reset_pwd_op&idopvar='.$idopvar.'" style="display: inline-block; padding: 5px 12px; background-color: #f0ad4e; color: #000; border: 1px solid #c6861e; border-radius: 4px; text-decoration: none; font-weight: bold;">Genera e invia nuova password provvisoria</a></td></tr>';
+	   }
 	$output .= '</table>';
 	$output .= '<hr>';
 	$output .= '<input type="submit" name="pulsante" value="Salva i dati" />';
@@ -317,16 +366,20 @@ if ($azione == 'formins')
    {
 	$intpagina .= '<div style="font-size: .8em;">Inserimento nuovo operatore</div>';
 	$output .= '<form id="info" name="info" action="?azione=salvaop" method="post">';
-    $idcentro = $_SESSION['idcentroop']; $iddiocesi = $_SESSION['iddiocesiop']; 
+    $idcentro = intval($_SESSION['idcentroop']); $iddiocesi = intval($_SESSION['iddiocesiop']);
+    $sql2 = 'SELECT * FROM ca2_centri WHERE IDCENTRO = '.$idcentro;
+    $dati2 = mysqli_query($conn,$sql2);
+    $row2 = $dati2 ? mysqli_fetch_assoc($dati2) : array('TIPO_CENTRO' => 'A');
+    $livello = 0;
 	$output .= '<table style="width: 100%;" cellpadding="6">';
 	$output .= '<tr><td style="width: 15%;">Cognome e nome</td>';
 	$output .= '<td style="width: 85%;"><input style="width: 50%;" type="text" name="nominativo" value="" required></td>';
 	$output .= '</tr>';
 	$output .= '<tr><td style="">Recapiti telefonici</td>';
-	$output .= '<td style=""><input style="width: 50%;" type="text" name="tel" value="'.$row['TEL'].'"></td>';
+	$output .= '<td style=""><input style="width: 50%;" type="text" name="tel" value=""></td>';
 	$output .= '</tr>';
 	$output .= '<tr><td style="">Posta elettronica</td>';
-	$output .= '<td style=""><input style="width: 50%;" type="text" name="email" value="'.$row['EMAIL'].'"></td>';
+	$output .= '<td style=""><input style="width: 50%;" type="email" name="email" value=""> <span style="font-size: .85em; color: #555;">(consigliata: permette l&rsquo;invio automatico delle credenziali e il recupero password autonomo)</span></td>';
 	$output .= '</tr>';
 	$output .= '<tr><td colspan="2">';
 	if ($iddiocesi > 0) { $output .= 'Diocesi di '; }
@@ -335,7 +388,7 @@ if ($azione == 'formins')
 	if ($idcentro > 0)
 	   {
 		$output .= ' - ';
-		$output .= $atipo_centro[$row2['TIPO_CENTRO']].' : ';
+		$output .= ($atipo_centro[$row2['TIPO_CENTRO']] ?? 'Centro').' : ';
 		$output .= trova_centro($idcentro);
 	    $output .= '<input type="hidden" name="idcentro" value="'.$idcentro.'">';
 	   }
@@ -351,7 +404,7 @@ if ($azione == 'formins')
 	 }
 	$output .= '</td></tr>'; 
 	$output .= '<tr><td style="">Pseudonimo o sigla</td>';
-	$output .= '<td style=""><input type="text" name="nome" style="width: 50%;" value="'.$row['NOME'].'" required></td>';
+	$output .= '<td style=""><input type="text" name="nome" style="width: 50%;" value="" required></td>';
 	$output .= '</tr>';
 	$output .= '<tr><td style="">Accesso a Matriosca</td>';
 	$output .= '<td style="">';
@@ -360,6 +413,7 @@ if ($azione == 'formins')
 	  $output .= '<input type="radio" name="opera" value="'.$key.'" required> '.$val;
 	  $output .= '&nbsp;&nbsp;&nbsp;&nbsp;';
 	 }
+	$output .= '<div style="font-size: .85em; color: #155724; margin-top: 4px;">Se abilitato (S&igrave;), il sistema genera automaticamente nome utente e <b>password provvisoria</b> (da cambiare al 1&deg; accesso).</div>';
 	$output .= '</td></tr>'; 
 	$output .= '<tr><td style="">Livello di accesso</td>';
 	$output .= '<td style="">';
@@ -368,7 +422,8 @@ if ($azione == 'formins')
 		$min_liv = $_SESSION['livop']+1;
 		if ($idcentro > 0 AND $min_liv < 3) { $min_liv = 3; }
 		if ($iddiocesi == 0)  { $min_liv = 5; }
-		for ($i=$min_liv;$i<=5;$i++ )
+		$al = array();
+		for ($i=$min_liv;$i<=6;$i++ )
 		 { 
 		  if ($idcentro > 0) { $al[] = $i; } else { if ($i<3 OR $i>4) { $al[] = $i; } }
 		 }
@@ -386,12 +441,9 @@ if ($azione == 'formins')
 		$output .= '<input type="hidden" name="livello" value="'.$livello.'">';
 	   }		   
 	$output .= '</td></tr>'; 
-	/*
-	$output .= '<tr><td style="">Utente</td>';
-	$output .= '<td style="">';
-	$output .= '<input type="text" name="login" style="width: 50%;" value="'.$row['LOGIN'].'">';
-	$output .= '</td></tr>'; 
-	*/
+	$output .= '<tr><td style="">Utente (opzionale)</td>';
+	$output .= '<td style=""><input type="text" name="login" style="width: 50%;" value="" maxlength="16" placeholder="Lascia vuoto per generarlo dal cognome"></td>';
+	$output .= '</tr>';
 	$output .= '</table>';
 	$output .= '<hr>';
 	$output .= '<input type="submit" name="pulsante" value="Salva i dati" />';
@@ -415,32 +467,133 @@ if ($azione == 'salva_rid')
 
 if ($azione == 'salvaop')
    { 
-	$nominativo = strtoupper($_POST['nominativo']);
-	$tel = $_POST['tel'];
-	$email = $_POST['email'];
-	$ascolta = $_POST['ascolta']; $nome = $_POST['nome'];
+	$idcentro_sess = intval($_SESSION['idcentroop']);
+	$iddiocesi_sess = intval($_SESSION['iddiocesiop']);
+	$livop_sess = intval($_SESSION['livop']);
+
+	$nominativo_raw = strtoupper(trim((string)($_POST['nominativo'] ?? '')));
+	$nominativo = mysqli_real_escape_string($conn, $nominativo_raw);
+	$tel = mysqli_real_escape_string($conn, trim((string)($_POST['tel'] ?? '')));
+	$email_raw = trim((string)($_POST['email'] ?? ''));
+	$email = mysqli_real_escape_string($conn, $email_raw);
+	$ascolta = (($_POST['ascolta'] ?? 'N') === 'S') ? 'S' : 'N';
+	$nome = mysqli_real_escape_string($conn, trim((string)($_POST['nome'] ?? '')));
 	if ($ascolta == 'S' AND !$nome) { $nome = $nominativo; }
-	if ($ascolta == 'N' OR !$ascolta) { $ascolta = 'N'; $nome = ''; }
-	$opera = $_POST['opera'];
-	if ($opera == 'S') { $livello = $_POST['livello']; $login = $_POST['login']; }
-	if ($opera == 'N') { $livello = '0'; $login = ''; }
-	$dataagg = date('Ymd');
-	
-	if (isset($_POST['idopvar']))
+	if ($ascolta == 'N') { $nome = ''; }
+	$opera = (($_POST['opera'] ?? 'N') === 'S') ? 'S' : 'N';
+	$livello = 0; $login_raw = '';
+	if ($opera == 'S')
 	   {
-		$idopvar = $_POST['idopvar'];
-		$isql = 'UPDATE '.$db_main.'.accessi SET NOMINATIVO = "'.$nominativo.'", LOGIN = "'.$login.'", TEL = "'.$tel.'", EMAIL = "'.$email.'", NOME = "'.$nome.'", LIVELLO = "'.$livello.'", OPERA = "'.$opera.'", ASCOLTA = "'.$ascolta.'", DATAAGG = "'.$dataagg.'" WHERE IDOP = '.$idopvar;
+		$livello = intval($_POST['livello'] ?? 4);
+		// Il Referente di Centro (Liv. 3) non puo attribuire privilegi <= 3 su altri utenti
+		if ($livop_sess === 3 && $livello < 4) { $livello = 4; }
+		$login_raw = strtolower(trim((string)($_POST['login'] ?? '')));
+	   }
+	$oggi = date('Ymd');
+	
+	if (isset($_POST['idopvar']) && intval($_POST['idopvar']) > 0)
+	   {
+		$idopvar = intval($_POST['idopvar']);
+		$old_res = mysqli_query($conn, 'SELECT * FROM '.$db_main.'.accessi WHERE IDOP = '.$idopvar.' AND IDCENTRO = '.$idcentro_sess);
+		$old_row = $old_res ? mysqli_fetch_assoc($old_res) : null;
+		if (!$old_row)
+		   {
+			$_SESSION['flash_info_err'] = 'Operazione non consentita: operatore non appartenente al tuo Centro.';
+			header('Location:?#operatori'); exit;
+		   }
+		// Se modifica se stesso (Referente), mantiene il proprio livello
+		if (intval($old_row['LIVELLO']) <= $livop_sess) { $livello = intval($old_row['LIVELLO']); }
+
+		// Impedisci al Referente di sbloccare un utente bloccato per inattivita (>6 mesi) o gia sospeso dopo aver lavorato
+		$era_bloccato = ($old_row['LIVELLO'] != 1 && (matriosca_utente_inattivo_6m($old_row) || ($old_row['OPERA'] == 'N' && !empty($old_row['DATAULTACC']))));
+		if ($era_bloccato && $livop_sess !== 1 && $opera === 'S')
+		   {
+			$opera = 'N';
+			$_SESSION['flash_info_err'] = 'Questa utenza risulta bloccata per inattivit&agrave; (&gt;6 mesi) o sospesa: solo l&rsquo;Amministratore pu&ograve; sbloccarla.';
+		   }
+
+		// Se e' un operatore che non aveva mai avuto credenziali e viene abilitato per la 1a volta dal Referente
+		$credenziali_sql = '';
+		if ($opera === 'S' && empty($old_row['PWDCR']) && !$era_bloccato)
+		   {
+			if ($login_raw === '') { $login_raw = matriosca_genera_login_univoco($conn, $db_main, $nominativo_raw, $idopvar); }
+			$pwd_provv = matriosca_genera_pwd_provvisoria($conn, $db_main);
+			$pwd_esc   = mysqli_real_escape_string($conn, $pwd_provv);
+			$credenziali_sql = ', PWD = "'.$pwd_esc.'", PWDCR = "'.md5($pwd_provv).'", DATAAGG = "", DATAULTACC = "'.$oggi.'"';
+			$mail_ok = matriosca_invia_email_credenziali($email_raw, $nominativo_raw, $login_raw, $pwd_provv, 'nuovo');
+			$_SESSION['flash_pwd_box'] = '<b>Credenziali provvisorie attivate per '.htmlspecialchars($nominativo_raw).'</b><br>'
+				.'Utente: <b>'.htmlspecialchars($login_raw).'</b> &nbsp;|&nbsp; Password provvisoria: <b>'.htmlspecialchars($pwd_provv).'</b><br>'
+				.($mail_ok ? 'Credenziali inviate anche via e-mail a '.htmlspecialchars($email_raw).'. ' : 'Comunica queste credenziali all&rsquo;operatore. ')
+				.'Al primo accesso dovr&agrave; personalizzare la password.';
+		   }
+		elseif ($opera === 'S' && $login_raw === '')
+		   {
+			$login_raw = (string)$old_row['LOGIN'];
+		   }
+
+		$login = mysqli_real_escape_string($conn, $login_raw);
+		$isql = 'UPDATE '.$db_main.'.accessi SET NOMINATIVO = "'.$nominativo.'", LOGIN = "'.$login.'", TEL = "'.$tel.'", EMAIL = "'.$email.'", NOME = "'.$nome.'", LIVELLO = "'.$livello.'", OPERA = "'.$opera.'", ASCOLTA = "'.$ascolta.'"'.$credenziali_sql.' WHERE IDOP = '.$idopvar.' AND IDCENTRO = '.$idcentro_sess;
 		mysqli_query($conn,$isql); 
 	   }
 	else
 	   {
-		$idcentro = $_SESSION['idcentroop']; $iddiocesi = $_SESSION['iddiocesiop'];
-		$isql = 'INSERT INTO '.$db_main.'.accessi(NOMINATIVO, IDCENTRO, IDDIOCESI, TEL, EMAIL, NOME, LIVELLO, OPERA, ASCOLTA, DATAAGG) VALUES("'.$nominativo.'", '.$idcentro.', '.$iddiocesi.', "'.$tel.'", "'.$email.'", "'.$nome.'", "'.$livello.'", "'.$opera.'", "'.$ascolta.'", "'.$dataagg.'")';
+		$login = ''; $pwd_esc = ''; $pwdcr = ''; $datault = '';
+		if ($opera === 'S')
+		   {
+			if ($login_raw === '') { $login_raw = matriosca_genera_login_univoco($conn, $db_main, $nominativo_raw); }
+			$login = mysqli_real_escape_string($conn, $login_raw);
+			$pwd_provv = matriosca_genera_pwd_provvisoria($conn, $db_main);
+			$pwd_esc   = mysqli_real_escape_string($conn, $pwd_provv);
+			$pwdcr     = md5($pwd_provv);
+			$datault   = $oggi;
+			$mail_ok = matriosca_invia_email_credenziali($email_raw, $nominativo_raw, $login_raw, $pwd_provv, 'nuovo');
+			$_SESSION['flash_pwd_box'] = '<b>Nuovo operatore creato: '.htmlspecialchars($nominativo_raw).'</b><br>'
+				.'Utente: <b>'.htmlspecialchars($login_raw).'</b> &nbsp;|&nbsp; Password provvisoria: <b>'.htmlspecialchars($pwd_provv).'</b><br>'
+				.($mail_ok ? 'Credenziali inviate anche via e-mail a '.htmlspecialchars($email_raw).'. ' : 'Annota e comunica queste credenziali all&rsquo;operatore. ')
+				.'Al primo accesso il sistema chieder&agrave; di impostare una password personale.';
+		   }
+		// DATAAGG lasciato vuoto "" per forzare cambio password obbligatorio al 1° accesso
+		$isql = 'INSERT INTO '.$db_main.'.accessi(NOMINATIVO, IDCENTRO, IDDIOCESI, LOGIN, PWD, PWDCR, TEL, EMAIL, NOME, LIVELLO, OPERA, ASCOLTA, DATAINS, DATAULTACC, DATAAGG) VALUES("'.$nominativo.'", '.$idcentro_sess.', '.$iddiocesi_sess.', "'.$login.'", "'.$pwd_esc.'", "'.$pwdcr.'", "'.$tel.'", "'.$email.'", "'.$nome.'", "'.$livello.'", "'.$opera.'", "'.$ascolta.'", "'.$oggi.'", "'.$datault.'", "")';
 		mysqli_query($conn,$isql); 
 	   }
 		
-	agglog($azione,'operatori','idcentro='.$_SESSION['idcentroop']);
-	header('Location:?#operatori');   
+	agglog($azione,'operatori','idcentro='.$idcentro_sess);
+	header('Location:?#operatori'); exit;
+   }
+
+if ($azione == 'reset_pwd_op')
+   {
+	$idopvar = intval(filter_input(INPUT_GET, 'idopvar', FILTER_SANITIZE_NUMBER_INT));
+	$idcentro_sess = intval($_SESSION['idcentroop']);
+	if (intval($_SESSION['livop']) !== 3 || $idopvar <= 0)
+	   {
+		$_SESSION['flash_info_err'] = 'Operazione non consentita.';
+		header('Location:?#operatori'); exit;
+	   }
+	$res = mysqli_query($conn, 'SELECT * FROM '.$db_main.'.accessi WHERE IDOP = '.$idopvar.' AND IDCENTRO = '.$idcentro_sess);
+	$row = $res ? mysqli_fetch_assoc($res) : null;
+	if (!$row || intval($row['LIVELLO']) < 4)
+	   {
+		$_SESSION['flash_info_err'] = 'Puoi rigenerare la password provvisoria solo per operatori (livelli 4-6) del tuo Centro.';
+		header('Location:?#operatori'); exit;
+	   }
+	if ($row['OPERA'] != 'S' || matriosca_utente_inattivo_6m($row))
+	   {
+		$_SESSION['flash_info_err'] = 'Impossibile rigenerare la password: l&rsquo;utenza risulta bloccata per inattivit&agrave; (&gt;6 mesi) o sospesa. Contatta l&rsquo;Amministratore per lo sblocco.';
+		header('Location:?#operatori'); exit;
+	   }
+	$pwd_provv = matriosca_genera_pwd_provvisoria($conn, $db_main);
+	$pwd_esc   = mysqli_real_escape_string($conn, $pwd_provv);
+	$pwdcr     = md5($pwd_provv);
+	mysqli_query($conn, 'UPDATE '.$db_main.'.accessi SET PWD = "'.$pwd_esc.'", PWDCR = "'.$pwdcr.'", DATAAGG = "" WHERE IDOP = '.$idopvar.' AND IDCENTRO = '.$idcentro_sess);
+	agglog('reset_pwd_ref', 'operatori', 'idop='.$idopvar.'_centro='.$idcentro_sess);
+
+	$mail_ok = matriosca_invia_email_credenziali((string)$row['EMAIL'], (string)$row['NOMINATIVO'], (string)$row['LOGIN'], $pwd_provv, 'reset');
+	$_SESSION['flash_pwd_box'] = '<b>Nuova password provvisoria generata per '.htmlspecialchars((string)$row['NOMINATIVO']).'</b><br>'
+		.'Utente: <b>'.htmlspecialchars((string)$row['LOGIN']).'</b> &nbsp;|&nbsp; Password provvisoria: <b>'.htmlspecialchars($pwd_provv).'</b><br>'
+		.($mail_ok ? 'Inviata automaticamente via e-mail a '.htmlspecialchars((string)$row['EMAIL']).'. ' : 'Nessuna e-mail valida in scheda: comunica direttamente la password all&rsquo;operatore. ')
+		.'Al prossimo accesso dovr&agrave; scegliere la propria password personale.';
+	header('Location:?#operatori'); exit;
    }
 
 if ($azione == 'estrazione_tutti')
